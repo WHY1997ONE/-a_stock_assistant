@@ -105,36 +105,51 @@ st.markdown("---")
 
 # ---------------------- 4. 个股资金流向模块 ----------------------
 st.subheader("🔍 个股主力资金流向")
-col1, col2 = st.columns([1, 3])
+col1, col2, col3 = st.columns([1,1,1])
 with col1:
     stock_code = st.text_input("输入股票代码", "000001")
-    days = st.selectbox("显示天数", [30, 60, 90], index=0)
+with col2:
+    start_date = st.date_input("开始日期", pd.to_datetime("2025-01-01"))
+with col3:
+    end_date = st.date_input("结束日期", pd.to_datetime("today"))
 
-@st.cache_data(ttl=300)
-def get_stock_flow(stock_code, days):
+@st.cache_data(ttl=3600)
+def get_stock_flow(stock_code, start_date, end_date):
     try:
+        # 获取个股历史资金流向数据
         flow_data = ak.stock_individual_follow_em(symbol=stock_code, indicator="主力")
-        flow_data = flow_data.tail(days)
-        price_data = ak.stock_zh_a_daily(symbol=stock_code).tail(days)
+        flow_data["日期"] = pd.to_datetime(flow_data["日期"])
+        # 筛选指定日期范围的数据
+        mask = (flow_data["日期"] >= pd.to_datetime(start_date)) & (flow_data["日期"] <= pd.to_datetime(end_date))
+        flow_data = flow_data.loc[mask]
+        
+        # 获取对应日期的股价数据
+        price_data = ak.stock_zh_a_daily(symbol=stock_code)
+        price_data["date"] = pd.to_datetime(price_data["date"])
+        price_data = price_data.loc[(price_data["date"] >= pd.to_datetime(start_date)) & (price_data["date"] <= pd.to_datetime(end_date))]
+        
         return flow_data, price_data
-    except:
+    except Exception as e:
+        st.error(f"数据获取失败: {e}")
         return pd.DataFrame(), pd.DataFrame()
 
-stock_flow, stock_price = get_stock_flow(stock_code, days)
-if not stock_flow.empty:
+stock_flow, stock_price = get_stock_flow(stock_code, start_date, end_date)
+if not stock_flow.empty and not stock_price.empty:
     fig = go.Figure()
-    fig.add_bar(x=stock_flow["日期"], y=stock_flow["主力净流入"], name="主力净流入")
-    fig.add_scatter(x=stock_price["date"], y=stock_price["close"], mode="lines", name="收盘价", yaxis="y2")
+    fig.add_bar(x=stock_flow["日期"], y=stock_flow["主力净流入"], name="主力净流入(亿)")
+    fig.add_scatter(x=stock_price["date"], y=stock_price["close"], name="收盘价(元)", yaxis="y2")
     fig.update_layout(
         title=f"{stock_code} 主力资金与股价走势",
-        yaxis=dict(title="净流入(亿)"),
-        yaxis2=dict(title="股价(元)", overlaying="y", side="right")
+        yaxis=dict(title="主力净流入(亿)"),
+        yaxis2=dict(title="收盘价(元)", overlaying="y", side="right"),
+        barmode="group"
     )
     st.plotly_chart(fig, use_container_width=True)
-else:
-    st.info("请输入正确的股票代码，或非交易时间使用缓存数据")
-
-st.markdown("---")
+    
+    # 显示数据表格
+    st.subheader("详细数据")
+    merged_data = pd.merge(stock_flow, stock_price, left_on="日期", right_on="date", how="inner")
+    st.dataframe(merged_data[["日期", "主力净流入", "close", "volume"]].rename(columns={"close":"收盘价", "volume":"成交量"})) 
 
 # ---------------------- 5. 仓位管理计算器模块 ----------------------
 st.subheader("⚖️ 仓位管理计算器 (凯利公式)")
